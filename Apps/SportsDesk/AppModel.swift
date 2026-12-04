@@ -57,9 +57,11 @@ final class AppModel: ObservableObject {
         isLoading = true
         let result = await task.value
         guard !task.isCancelled else { return }
+        // While the request was in flight, the user may have removed or reordered teams.
+        let current = result.matchingFavourites(settings.favourites)
         withAnimation(.smooth) {
-            dashboards = result.boards
-            failures = result.failures
+            dashboards = current.boards
+            failures = current.failures
             hasLoaded = true
         }
         lastUpdated = Date()
@@ -160,12 +162,11 @@ final class AppModel: ObservableObject {
 
     /// Removing or reordering teams shouldn't wait on the network.
     private func syncBoardsToSettings() {
-        let order = Dictionary(settings.favourites.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = DashboardLoadResult(boards: dashboards, failures: failures)
+            .matchingFavourites(settings.favourites)
         withAnimation(.smooth) {
-            dashboards = dashboards
-                .filter { order[$0.id] != nil }
-                .sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
-            failures = failures.filter { order[$0.id] != nil }
+            dashboards = current.boards
+            failures = current.failures
         }
     }
 

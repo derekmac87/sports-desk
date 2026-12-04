@@ -149,7 +149,9 @@ struct StandingsDetailView: View {
             .tvFocusSection()
 
             SectionCard(title: heading, systemImage: "list.number", tint: team.accentColor) {
-                if rows.isEmpty {
+                if standings.isUnavailable {
+                    UnavailableNote(message: "Standings are temporarily unavailable.")
+                } else if rows.isEmpty {
                     UnavailableNote(message: "Standings aren't published yet — check back once the season starts.")
                 } else {
                     StandingsTable(rows: rows, league: standings.league, accent: team.accentColor)

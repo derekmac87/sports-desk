@@ -22,18 +22,28 @@ public struct NHLProvider: LeagueDashboardProviding {
     }
 
     public func dashboard(for team: TeamSummary) async throws -> TeamDashboard {
-        // Standings are required; everything else degrades to empty sections (off-season, feed hiccups).
+        // Standings and the scoreboard can fail independently.
         async let standingsResponse = client.getJSON(NHLStandingsResponse.self, url: NHLAPI.standingsNow)
         async let clubStats = optionalJSON(NHLClubStatsResponse.self, url: NHLAPI.clubStats(team.abbreviation))
         async let week = optionalJSON(NHLWeekScheduleResponse.self, url: NHLAPI.clubWeek(team.abbreviation))
         async let lines = lineProvider.lines(for: team)
 
-        let standings = try await standingsResponse
-        let snapshot = Self.standingsSnapshot(standings, favourite: team, catalog: catalog)
+        let schedule = await week
+        let snapshot: StandingsSnapshot
+        do {
+            let standings = try await standingsResponse
+            snapshot = Self.standingsSnapshot(standings, favourite: team, catalog: catalog)
+        } catch {
+            try Task.checkCancellation()
+            guard schedule != nil else { throw error }
+            snapshot = StandingsSnapshot(
+                league: .nhl, leagueRows: [], conferenceRows: [], divisionRows: [],
+                conferenceName: team.conference, divisionName: team.division, isUnavailable: true
+            )
+        }
         let stats = await clubStats
         let seasonID = stats?.season?.value ?? Season.nhlSeasonID(for: Date())
         async let summary = optionalJSON(NHLTeamSummaryResponse.self, url: NHLAPI.teamSummary(season: seasonID))
-        let schedule = await week
         let game = await hydrate(game: Self.pickGame(from: schedule?.games ?? [], team: team), team: team)
         let teamStats = Self.teamStats(
             team: team,
@@ -119,10 +129,25 @@ public struct NHLProvider: LeagueDashboardProviding {
             )
         }
         let ranked = rows.sorted { $0.rank < $1.rank }
-        let conference = ranked.filter { $0.team.conference == favourite.conference }
-            .sorted { conferenceRank(for: $0, in: response) < conferenceRank(for: $1, in: response) }
-        let division = ranked.filter { $0.team.division == favourite.division }
-            .sorted { divisionRank(for: $0, in: response) < divisionRank(for: $1, in: response) }
+        let feedRows = Dictionary(
+            response.standings.map { ($0.teamAbbrev.value.uppercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        func scopedRows(_ rows: [StandingRow], rank: KeyPath<NHLStandingRow, Int?>) -> [StandingRow] {
+            rows.map { row in
+                (row: row, rank: feedRows[row.team.abbreviation]?[keyPath: rank])
+            }.sorted { lhs, rhs in
+                let left = lhs.rank ?? Int.max
+                let right = rhs.rank ?? Int.max
+                return left == right ? lhs.row.rank < rhs.row.rank : left < right
+            }.enumerated().map { index, entry in
+                var row = entry.row
+                row.rank = entry.rank ?? index + 1
+                return row
+            }
+        }
+        let conference = scopedRows(ranked.filter { $0.team.conference == favourite.conference }, rank: \.conferenceSequence)
+        let division = scopedRows(ranked.filter { $0.team.division == favourite.division }, rank: \.divisionSequence)
         return StandingsSnapshot(
             league: .nhl,
             asOf: DateParser.parse(response.standingsDateTimeUtc),
@@ -132,14 +157,6 @@ public struct NHLProvider: LeagueDashboardProviding {
             conferenceName: favourite.conference,
             divisionName: favourite.division
         )
-    }
-
-    private static func conferenceRank(for row: StandingRow, in response: NHLStandingsResponse) -> Int {
-        response.standings.first { $0.teamAbbrev.value.uppercased() == row.team.abbreviation }?.conferenceSequence ?? row.rank
-    }
-
-    private static func divisionRank(for row: StandingRow, in response: NHLStandingsResponse) -> Int {
-        response.standings.first { $0.teamAbbrev.value.uppercased() == row.team.abbreviation }?.divisionSequence ?? row.rank
     }
 
     static func teamStats(

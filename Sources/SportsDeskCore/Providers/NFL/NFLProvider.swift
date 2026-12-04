@@ -18,7 +18,7 @@ public struct NFLProvider: LeagueDashboardProviding {
 
     public func dashboard(for team: TeamSummary) async throws -> TeamDashboard {
         let slug = team.abbreviation.lowercased()
-        // Standings are required; everything else degrades to empty sections (off-season, feed hiccups).
+        // Standings and the scoreboard can fail independently.
         async let standingsJSON = client.getJSON(ESPNStandingsResponse.self, url: ESPNAPI.standings)
         async let teamJSON = optionalJSON(ESPNTeamResponse.self, url: ESPNAPI.team(slug))
         async let scheduleJSON = optionalJSON(ESPNScheduleResponse.self, url: ESPNAPI.schedule(slug))
@@ -27,8 +27,6 @@ public struct NFLProvider: LeagueDashboardProviding {
         async let rosterJSON = optionalJSON(ESPNRosterResponse.self, url: ESPNAPI.roster(slug))
         async let injuries = injuryProvider.injuries(for: team)
 
-        let standings = try await standingsJSON
-        let snapshot = Self.standingsSnapshot(standings, favourite: team, catalog: catalog)
         let schedule = await scheduleJSON
         let season = schedule?.season?.year ?? Season.nflSeasonYear(for: Date())
         async let leadersJSON = optionalJSON(ESPNLeadersResponse.self, url: ESPNAPI.leaders(team.providerCode, season: season))
@@ -38,6 +36,19 @@ public struct NFLProvider: LeagueDashboardProviding {
         if let event, shouldHydrate(event),
            let summary = await optionalJSON(ESPNSummaryResponse.self, url: ESPNAPI.summary(event.id.value)) {
             game = Self.merge(game: game, summary: summary, team: team, catalog: catalog)
+        }
+        let snapshot: StandingsSnapshot
+        do {
+            let standings = try await standingsJSON
+            snapshot = Self.standingsSnapshot(standings, favourite: team, catalog: catalog)
+        } catch {
+            try Task.checkCancellation()
+            // A valid empty schedule is different from both feeds being unavailable.
+            guard event != nil || schedule?.events != nil else { throw error }
+            snapshot = StandingsSnapshot(
+                league: .nfl, leagueRows: [], conferenceRows: [], divisionRows: [],
+                conferenceName: team.conference, divisionName: team.division, isUnavailable: true
+            )
         }
         let teamStats = Self.teamStats(
             stats: await statsJSON ?? ESPNStatisticsResponse(),
@@ -74,11 +85,31 @@ public struct NFLProvider: LeagueDashboardProviding {
         now: Date = Date(),
         recentWindow: TimeInterval = 18 * 3600
     ) -> ESPNEvent? {
-        var seen = Set<String>()
-        let events = (nextEvents + schedule)
-            .filter { seen.insert($0.id.value).inserted }
-            .sorted { start($0) < start($1) }
         func state(_ event: ESPNEvent) -> String? { event.competitions?.first?.status?.type?.state }
+        func phasePriority(_ event: ESPNEvent) -> Int {
+            switch state(event) {
+            case "post": 3
+            case "in": 2
+            case "pre": 1
+            default: 0
+            }
+        }
+
+        // Prefer the snapshot further along in the same game, regardless of source.
+        var uniqueEvents: [ESPNEvent] = []
+        var indices: [String: Int] = [:]
+        for event in nextEvents + schedule {
+            let id = event.id.value
+            if let index = indices[id] {
+                if phasePriority(event) > phasePriority(uniqueEvents[index]) {
+                    uniqueEvents[index] = event
+                }
+            } else {
+                indices[id] = uniqueEvents.count
+                uniqueEvents.append(event)
+            }
+        }
+        let events = uniqueEvents.sorted { start($0) < start($1) }
 
         if let live = events.first(where: { state($0) == "in" }) { return live }
         let finished = events.filter { state($0) == "post" }

@@ -115,7 +115,9 @@ struct StandingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(title: standings.divisionName ?? "Standings", systemImage: "list.number", tint: team.accentColor)
-            if standings.divisionRows.isEmpty {
+            if standings.isUnavailable {
+                UnavailableNote(message: "Standings are temporarily unavailable.")
+            } else if standings.divisionRows.isEmpty {
                 UnavailableNote(message: "Standings aren't published yet.")
             } else {
                 StandingsTable(rows: standings.divisionRows, league: standings.league, accent: team.accentColor, compact: true)
