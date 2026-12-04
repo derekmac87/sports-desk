@@ -39,12 +39,11 @@ struct RootView: View {
             .tag(AppTab.settings)
         }
         .tint(.white)
-        .task { await model.bootstrap() }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: model.sceneBecameActive()
-            case .background: model.sceneWentToBackground()
-            default: break
+            case .inactive, .background: model.sceneBecameInactive()
+            @unknown default: model.sceneBecameInactive()
             }
         }
     }
@@ -62,6 +61,8 @@ private struct RouteDestination: View {
             withBoard(id) { board in
                 if let game = board.game {
                     GameDetailView(team: board.team, game: game)
+                } else if board.isScheduleUnavailable {
+                    missing("Schedule unavailable", "Couldn't load the schedule right now.")
                 } else {
                     missing("No game scheduled", "\(board.team.shortName) don't have an upcoming game this week.")
                 }

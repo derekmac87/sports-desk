@@ -31,6 +31,9 @@ struct TeamSpotlightCard: View {
 
             if let game = board.game {
                 GameHeroCard(team: team, game: game, showsChevron: false)
+            } else if board.isScheduleUnavailable {
+                GameScheduleUnavailableNote()
+                    .padding(.vertical, 8)
             } else {
                 UnavailableNote(message: "No games this week. Enjoy the break.", systemImage: "calendar.badge.clock")
                     .padding(.vertical, 8)
@@ -65,6 +68,12 @@ struct TeamSpotlightCard: View {
             if let streak = row.streak { stats.append(StatLine(label: "Streak", value: streak)) }
         }
         return Array(stats.prefix(3))
+    }
+}
+
+struct GameScheduleUnavailableNote: View {
+    var body: some View {
+        UnavailableNote(message: "Couldn't load the schedule right now.", systemImage: "wifi.exclamationmark")
     }
 }
 

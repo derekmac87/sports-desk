@@ -370,6 +370,8 @@ public struct TeamDashboard: Hashable, Sendable, Identifiable {
     public var standings: StandingsSnapshot
     public var teamStats: TeamStatBlock
     public var game: GameSnapshot?
+    /// A missing game does not necessarily mean the team has an empty schedule.
+    public var isScheduleUnavailable: Bool
     public var lines: LineCombinationReport?
     public var depthChart: DepthChartReport?
     public var injuries: InjuryReport?
@@ -382,6 +384,7 @@ public struct TeamDashboard: Hashable, Sendable, Identifiable {
         standings: StandingsSnapshot,
         teamStats: TeamStatBlock,
         game: GameSnapshot? = nil,
+        isScheduleUnavailable: Bool = false,
         lines: LineCombinationReport? = nil,
         depthChart: DepthChartReport? = nil,
         injuries: InjuryReport? = nil,
@@ -391,6 +394,7 @@ public struct TeamDashboard: Hashable, Sendable, Identifiable {
         self.standings = standings
         self.teamStats = teamStats
         self.game = game
+        self.isScheduleUnavailable = isScheduleUnavailable
         self.lines = lines
         self.depthChart = depthChart
         self.injuries = injuries
