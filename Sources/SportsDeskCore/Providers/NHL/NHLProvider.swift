@@ -57,6 +57,7 @@ public struct NHLProvider: LeagueDashboardProviding {
             standings: snapshot,
             teamStats: teamStats,
             game: game,
+            isScheduleUnavailable: schedule == nil,
             lines: await lines
         )
     }

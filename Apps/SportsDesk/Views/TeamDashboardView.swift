@@ -20,6 +20,8 @@ struct TeamDashboardView: View {
                         GameHeroCard(team: team, game: game)
                     }
                     .cardLinkStyle()
+                } else if board.isScheduleUnavailable {
+                    GameScheduleUnavailableNote()
                 }
 
                 LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.gridSpacing) {

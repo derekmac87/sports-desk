@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
 
     private var refreshTask: Task<DashboardLoadResult, Never>?
     private var autoRefreshTask: Task<Void, Never>?
+    private var autoRefreshEnabled = false
     private var cloudObserver: (any NSObjectProtocol)?
 
     init(
@@ -42,13 +43,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Loading
 
-    func bootstrap() async {
-        startAutoRefresh()
-        await refresh()
-    }
-
     /// A newer refresh supersedes an in-flight one so stale results never overwrite fresh ones.
     func refresh() async {
+        cancelAutoRefresh()
         refreshTask?.cancel()
         let favourites = settings.favourites
         let service = service
@@ -66,41 +63,43 @@ final class AppModel: ObservableObject {
         }
         lastUpdated = Date()
         isLoading = false
+        scheduleAutoRefresh()
     }
 
     func sceneBecameActive() {
-        startAutoRefresh()
-        if let lastUpdated, Date().timeIntervalSince(lastUpdated) < 60 { return }
-        Task { await refresh() }
-    }
-
-    func sceneWentToBackground() {
-        autoRefreshTask?.cancel()
-        autoRefreshTask = nil
-    }
-
-    private func startAutoRefresh() {
-        autoRefreshTask?.cancel()
-        autoRefreshTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let interval = self?.nextRefreshInterval ?? 600
-                try? await Task.sleep(for: .seconds(interval))
-                guard !Task.isCancelled, let self else { return }
+        autoRefreshEnabled = true
+        guard !isLoading else { return } // The in-flight refresh will schedule the next poll.
+        if let lastUpdated, Date().timeIntervalSince(lastUpdated) < 60 {
+            scheduleAutoRefresh()
+        } else {
+            Task { [weak self] in
+                guard let self, self.autoRefreshEnabled, !self.isLoading else { return }
                 await self.refresh()
             }
         }
     }
 
-    /// 30 s during live games, 60 s around start time, 10 min otherwise.
-    var nextRefreshInterval: TimeInterval {
-        let games = dashboards.compactMap(\.game)
-        if games.contains(where: { $0.phase == .live }) { return 30 }
-        let now = Date()
-        let startingSoon = games.contains { game in
-            guard game.phase == .upcoming, let start = game.start else { return false }
-            return start.timeIntervalSince(now) < 15 * 60
+    func sceneBecameInactive() {
+        autoRefreshEnabled = false
+        cancelAutoRefresh()
+    }
+
+    private func cancelAutoRefresh() {
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
+    }
+
+    /// Start the next sleep from completed data, not the empty dashboard at launch.
+    private func scheduleAutoRefresh() {
+        cancelAutoRefresh()
+        guard autoRefreshEnabled, let lastUpdated else { return }
+        let delay = DashboardRefreshCadence.delay(after: lastUpdated, games: dashboards.compactMap(\.game))
+        autoRefreshTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.autoRefreshTask = nil
+            await self.refresh()
         }
-        return startingSoon ? 60 : 600
     }
 
     // MARK: Favourites

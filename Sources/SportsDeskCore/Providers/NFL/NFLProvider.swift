@@ -63,6 +63,7 @@ public struct NFLProvider: LeagueDashboardProviding {
             standings: snapshot,
             teamStats: teamStats,
             game: game,
+            isScheduleUnavailable: game == nil && schedule?.events == nil,
             depthChart: await depthJSON.map { Self.depthChart($0) },
             injuries: await injuries
         )
@@ -73,8 +74,26 @@ public struct NFLProvider: LeagueDashboardProviding {
     }
 
     private func shouldHydrate(_ event: ESPNEvent) -> Bool {
-        let state = event.competitions?.first?.status?.type?.state
-        return state == "in" || state == "post"
+        let phase = Self.gamePhase(event.competitions?.first?.status?.type?.state)
+        return phase == .live || phase == .final
+    }
+
+    private static func gamePhase(_ state: String?) -> GamePhase {
+        switch state {
+        case "post": .final
+        case "in": .live
+        case "pre": .upcoming
+        default: .unknown
+        }
+    }
+
+    private static func phasePriority(_ phase: GamePhase) -> Int {
+        switch phase {
+        case .final: 3
+        case .live: 2
+        case .upcoming: 1
+        case .unknown: 0
+        }
     }
 
     /// Live game first, then one that finished within `recentWindow`, then the next scheduled game.
@@ -85,15 +104,7 @@ public struct NFLProvider: LeagueDashboardProviding {
         now: Date = Date(),
         recentWindow: TimeInterval = 18 * 3600
     ) -> ESPNEvent? {
-        func state(_ event: ESPNEvent) -> String? { event.competitions?.first?.status?.type?.state }
-        func phasePriority(_ event: ESPNEvent) -> Int {
-            switch state(event) {
-            case "post": 3
-            case "in": 2
-            case "pre": 1
-            default: 0
-            }
-        }
+        func phase(_ event: ESPNEvent) -> GamePhase { gamePhase(event.competitions?.first?.status?.type?.state) }
 
         // Prefer the snapshot further along in the same game, regardless of source.
         var uniqueEvents: [ESPNEvent] = []
@@ -101,7 +112,7 @@ public struct NFLProvider: LeagueDashboardProviding {
         for event in nextEvents + schedule {
             let id = event.id.value
             if let index = indices[id] {
-                if phasePriority(event) > phasePriority(uniqueEvents[index]) {
+                if phasePriority(phase(event)) > phasePriority(phase(uniqueEvents[index])) {
                     uniqueEvents[index] = event
                 }
             } else {
@@ -111,13 +122,13 @@ public struct NFLProvider: LeagueDashboardProviding {
         }
         let events = uniqueEvents.sorted { start($0) < start($1) }
 
-        if let live = events.first(where: { state($0) == "in" }) { return live }
-        let finished = events.filter { state($0) == "post" }
+        if let live = events.first(where: { phase($0) == .live }) { return live }
+        let finished = events.filter { phase($0) == .final }
         if let recent = finished.last, now.timeIntervalSince(start(recent)) < recentWindow {
             return recent
         }
-        return events.first { state($0) == "pre" && start($0) > now.addingTimeInterval(-6 * 3600) }
-            ?? events.first { state($0) == "pre" }
+        return events.first { phase($0) == .upcoming && start($0) > now.addingTimeInterval(-6 * 3600) }
+            ?? events.first { phase($0) == .upcoming }
             ?? finished.last
     }
 
@@ -329,13 +340,7 @@ public struct NFLProvider: LeagueDashboardProviding {
     static func gameSnapshot(event: ESPNEvent, team: TeamSummary, catalog: TeamCatalog = .shared) -> GameSnapshot {
         let competition = event.competitions?.first
         let status = competition?.status
-        let phase: GamePhase
-        switch status?.type?.state {
-        case "in": phase = .live
-        case "post": phase = .final
-        case "pre": phase = .upcoming
-        default: phase = .unknown
-        }
+        let phase = gamePhase(status?.type?.state)
         let competitors = competition?.competitors ?? []
         let home = competitors.first { $0.homeAway == "home" }
         let away = competitors.first { $0.homeAway == "away" }
@@ -395,11 +400,12 @@ public struct NFLProvider: LeagueDashboardProviding {
         return number <= 4 ? "Q\(number)" : (number == 5 ? "OT" : "\(number - 4)OT")
     }
 
-    /// The summary header is fresher than the team schedule for live state and scores.
+    /// Use the detailed summary for live state and scores, but don't let a stale phase move the game backwards.
     static func merge(game: GameSnapshot?, summary: ESPNSummaryResponse, team: TeamSummary, catalog: TeamCatalog = .shared) -> GameSnapshot? {
         let fromHeader = summary.header.map { gameSnapshot(event: $0, team: team, catalog: catalog) }
         guard var game = game ?? fromHeader else { return nil }
-        if let fresh = fromHeader, fresh.id == game.id, fresh.phase != .unknown {
+        if let fresh = fromHeader, fresh.id == game.id, fresh.phase != .unknown,
+           phasePriority(fresh.phase) >= phasePriority(game.phase) {
             game.phase = fresh.phase
             game.homeScore = fresh.homeScore ?? game.homeScore
             game.awayScore = fresh.awayScore ?? game.awayScore
