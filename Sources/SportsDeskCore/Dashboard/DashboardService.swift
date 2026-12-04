@@ -72,4 +72,22 @@ public struct DashboardLoadResult: Sendable {
     public var boards: [TeamDashboard] = []
     public var failures: [DashboardFailure] = []
     public var errors: [String] { failures.map { "\($0.teamName): \($0.message)" } }
+
+    public init(boards: [TeamDashboard] = [], failures: [DashboardFailure] = []) {
+        self.boards = boards
+        self.failures = failures
+    }
+
+    /// Keeps completed results in the current favourites order, discarding removed teams.
+    public func matchingFavourites(_ favourites: [FavouriteTeam]) -> Self {
+        let order = Dictionary(favourites.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        func ordered<T: Identifiable>(_ entries: [T]) -> [T] where T.ID == String {
+            entries.compactMap { entry in order[entry.id].map { ($0, entry) } }
+                .sorted { $0.0 < $1.0 }
+                .map { $0.1 }
+        }
+
+        return Self(boards: ordered(boards), failures: ordered(failures))
+    }
 }

@@ -60,6 +60,7 @@ public struct StandingRow: Hashable, Sendable, Identifiable {
 public struct StandingsSnapshot: Hashable, Sendable {
     public var league: League
     public var asOf: Date?
+    public var isUnavailable: Bool
     public var leagueRows: [StandingRow]
     public var conferenceRows: [StandingRow]
     public var divisionRows: [StandingRow]
@@ -73,10 +74,12 @@ public struct StandingsSnapshot: Hashable, Sendable {
         conferenceRows: [StandingRow],
         divisionRows: [StandingRow],
         conferenceName: String? = nil,
-        divisionName: String? = nil
+        divisionName: String? = nil,
+        isUnavailable: Bool = false
     ) {
         self.league = league
         self.asOf = asOf
+        self.isUnavailable = isUnavailable
         self.leagueRows = leagueRows
         self.conferenceRows = conferenceRows
         self.divisionRows = divisionRows
